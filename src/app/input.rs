@@ -329,6 +329,8 @@ impl App {
         let (input, attachments) = Self::extract_attachments(&input, Local::now(), || {
             self.clipboard.as_mut().map(|c| c.get_image())
         });
+        // after extracting the attachments, so that Markdown in their paths is left alone
+        let input = crate::markdown::to_markers(&input);
         let editing = self.editing.take();
         let channel = self.channel(channel_id).expect("non-existent channel");
         let quote = editing.is_none().then(|| self.selected_message()).flatten();
@@ -406,6 +408,8 @@ impl App {
             .unwrap_or(message.arrived_at);
         let message_id = MessageId::new(message_id.channel_id, target_sent_timestamp);
         let text = message.message.clone()?;
+        // Show the styles as Markdown, so that they are sent again.
+        let text = crate::markdown::to_markdown(&text, &message.body_ranges);
 
         // Show the mentions as `@name`, so that they are sent as mentions again.
         let mut mentioned: Vec<(u16, Uuid)> = message

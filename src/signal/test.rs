@@ -91,7 +91,8 @@ impl SignalManager for SignalManagerMock {
         _attachments: Vec<(AttachmentSpec, Vec<u8>)>,
     ) -> (Message, oneshot::Receiver<anyhow::Result<()>>) {
         let message: String = crate::emoji::replace_shortcodes(&text).into_owned();
-        let body_ranges = BodyRange::mentions(&message, mentions);
+        let (message, mut body_ranges) = crate::markdown::take_markers(&message);
+        body_ranges.extend(BodyRange::mentions(&message, mentions));
         let timestamp = utc_now_timestamp_msec();
         let quote = quote_message.map(|message| Quote {
             id: Some(message.arrived_at),
