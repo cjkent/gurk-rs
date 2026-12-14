@@ -13,6 +13,7 @@ pub(crate) mod emoji;
 pub mod event;
 pub(crate) mod images;
 pub mod input;
+pub(crate) mod markdown;
 pub mod onboarding;
 pub mod passphrase;
 pub mod receipt;

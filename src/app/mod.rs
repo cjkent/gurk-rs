@@ -628,6 +628,53 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn test_send_input_with_markdown_and_mention() {
+        let (mut app, _events, sent_messages) = test_app().await;
+        let bob = Uuid::new_v4();
+        app.mention_ids = [("Bob Dob".to_string(), bob)].into_iter().collect();
+        app.input.mention_names = vec!["Bob Dob".to_string()];
+        for c in ":dog: **hi @bob dob** and `x_y`".chars() {
+            app.get_input().put_char(c);
+        }
+
+        let channel_id = app.channels().first().unwrap().id;
+        app.send_input(channel_id);
+
+        let msg = sent_messages.borrow()[0].clone();
+        assert_eq!(
+            msg.message.as_deref(),
+            Some("\u{1F436} hi \u{FFFC} and x_y")
+        );
+        assert_eq!(
+            msg.body_ranges,
+            vec![
+                BodyRange {
+                    start: 3,
+                    end: 7,
+                    value: AssociatedValue::Style(crate::data::Style::Bold),
+                },
+                BodyRange {
+                    start: 12,
+                    end: 15,
+                    value: AssociatedValue::Style(crate::data::Style::Monospace),
+                },
+                BodyRange {
+                    start: 6,
+                    end: 7,
+                    value: AssociatedValue::MentionUuid(bob),
+                },
+            ]
+        );
+
+        // Editing the message shows the styles as Markdown again.
+        app.names_cache
+            .replace(Some([(bob, "Bob Dob".to_string())].into_iter().collect()));
+        app.positions.entry(channel_id).or_default().selected = Some(msg.arrived_at);
+        app.start_editing().await.unwrap();
+        assert_eq!(app.input.data, "\u{1F436} **hi @Bob Dob** and `x_y`");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_add_reaction_with_emoji() {
         let (mut app, _events, _sent_messages) = test_app().await;
 

@@ -148,7 +148,8 @@ impl SignalManager for PresageManager {
     ) -> (Message, oneshot::Receiver<anyhow::Result<()>>) {
         let message: String = crate::emoji::replace_shortcodes(&text).into_owned();
         // Computed after replacing the shortcodes, which changes the positions.
-        let body_ranges = BodyRange::mentions(&message, mentions);
+        let (message, mut body_ranges) = crate::markdown::take_markers(&message);
+        body_ranges.extend(BodyRange::mentions(&message, mentions));
         let has_attachments = !attachments.is_empty();
 
         let timestamp = utc_now_timestamp_msec();
