@@ -101,6 +101,7 @@ pub trait Storage {
 
         // store the incoming edit
         let body = message.message.clone();
+        let body_ranges = message.body_ranges.clone();
         self.store_message(
             channel_id,
             &Message {
@@ -110,8 +111,9 @@ pub trait Storage {
         )
         .then_some(())?;
 
-        // override the body of the original message
+        // override the body of the original message, with its styles and mentions
         original.message = body;
+        original.body_ranges = body_ranges;
         original.edited = true;
         self.store_message(channel_id, &original);
         Some(original)

@@ -1126,6 +1126,38 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn test_sqlite_storage_edit_replaces_body_ranges() {
+        let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+        let (mut storage, channel_id) = windowed_fixtures().await;
+        let from_id = uuid!("a955d20f-6b83-4e69-846e-a99b1779ff7a");
+        let italic = |start, end| BodyRange {
+            start,
+            end,
+            value: crate::data::AssociatedValue::Style(crate::data::Style::Italic),
+        };
+
+        // an edit which only changes the styles
+        let text = storage
+            .message(MessageId::new(channel_id, 50))
+            .unwrap()
+            .message;
+        let edit = Message {
+            body_ranges: vec![italic(0, 7)],
+            ..Message::text(from_id, 95, text.clone().unwrap())
+        };
+        let edited = storage.store_edited_message(channel_id, 50, edit).unwrap();
+        assert_eq!(edited.message, text);
+        assert_eq!(edited.body_ranges, vec![italic(0, 7)]);
+        let stored = storage.message(MessageId::new(channel_id, 50)).unwrap();
+        assert_eq!(stored.body_ranges, vec![italic(0, 7)]);
+
+        // a later edit which removes the styles
+        let edit = Message::text(from_id, 96, "plain".to_owned());
+        let edited = storage.store_edited_message(channel_id, 95, edit).unwrap();
+        assert!(edited.body_ranges.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_sqlite_storage_edit_by_other_author_is_ignored() {
         let _ = tracing_subscriber::fmt().with_test_writer().try_init();
         let (mut storage, channel_id) = windowed_fixtures().await;
