@@ -31,6 +31,7 @@ use crate::util::utc_timestamp_msec_to_local;
 
 use super::CHANNEL_VIEW_RATIO;
 use super::name_resolver::NameResolver;
+use super::styled_text;
 
 /// The main function drawing the UI for each frame
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -652,12 +653,15 @@ fn message_lines(
     let mut text = if msg.deleted {
         String::from("[message deleted]")
     } else {
-        let mut text = strip_ansi_escapes::strip_str(msg.message.as_deref().unwrap_or_default());
+        let body = msg.message.as_deref().unwrap_or_default();
+        let body = styled_text::add_style_markers(body, &msg.body_ranges);
+        let mut text = strip_ansi_escapes::strip_str(&body);
         if replace_emoji_with_names {
             text = crate::emoji::replace_emojis_with_names(&text).into_owned();
         }
-        let (mut text, found) = replace_mentions(msg, names, text);
+        let (text, found) = replace_mentions(msg, names, text);
         mentions = found;
+        let mut text = styled_text::markers_to_escapes(&text);
         add_attachments(msg, &mut text);
         add_link_previews(msg, &mut text);
         if text.is_empty() {
@@ -729,19 +733,32 @@ fn message_lines(
         .initial_indent(if add_time { &first_line_prefix } else { prefix })
         .subsequent_indent(prefix);
     let mut wrapped_text = textwrap::wrap(&text, &wrap_opts).into_iter();
+    // bold, italic, strikethrough and spoiler styles, which can continue over a wrap
+    let mut text_styles = 0;
 
     if add_time && let Some(first_line) = wrapped_text.next() {
         let line = first_line
             .strip_prefix(&first_line_prefix)
-            .expect("logic error")
-            .to_owned();
+            .expect("logic error");
         let mut first_line = vec![receipt, time, from, delimiter];
-        first_line.extend(style_mentions(&line, &mentions, message_style));
+        first_line.extend(styled_line(
+            line,
+            "",
+            &mut text_styles,
+            &mentions,
+            message_style,
+        ));
         spans.push(Line::from(first_line));
     }
-    spans.extend(
-        wrapped_text.map(|line| Line::from(style_mentions(&line, &mentions, message_style))),
-    );
+    for line in wrapped_text {
+        spans.push(Line::from(styled_line(
+            &line,
+            prefix,
+            &mut text_styles,
+            &mentions,
+            message_style,
+        )));
+    }
 
     if let Some(reason) = msg.send_failed.as_deref() {
         let error = format!("[Could not send: {reason}]");
@@ -801,6 +818,20 @@ fn replace_mentions(msg: &Message, names: &NameResolver, text: String) -> (Strin
     });
 
     (buf, mentions)
+}
+
+/// Splits a wrapped line into spans, styled by its text styles and its mentions.
+fn styled_line(
+    line: &str,
+    indent: &str,
+    text_styles: &mut u8,
+    mentions: &[Mention],
+    style: Style,
+) -> Vec<Span<'static>> {
+    styled_text::styled_spans(line, indent, text_styles, style)
+        .into_iter()
+        .flat_map(|span| style_mentions(&span.content, mentions, span.style))
+        .collect()
 }
 
 /// Splits `line` into spans, with the mentions in the colour of the mentioned person and in bold.
@@ -1090,7 +1121,7 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use crate::data::{AssociatedValue, BodyRange, LinkPreview};
+    use crate::data::{AssociatedValue, BodyRange, LinkPreview, Style as TextStyle};
     use crate::signal::Attachment;
 
     use super::*;
@@ -1636,6 +1667,121 @@ mod tests {
                 Span::raw(" . End"),
             ]),
         ]));
+        assert_eq!(rendered, Some(expected));
+    }
+
+    #[test]
+    fn test_display_text_styles() {
+        let names = name_resolver();
+        let msg = Message {
+            message: Some("Some bold text that is long enough to wrap, then plain".into()),
+            body_ranges: vec![
+                BodyRange {
+                    start: 5,
+                    end: 34,
+                    value: AssociatedValue::Style(TextStyle::Bold),
+                },
+                BodyRange {
+                    start: 10,
+                    end: 14,
+                    value: AssociatedValue::Style(TextStyle::Italic),
+                },
+                BodyRange {
+                    start: 44,
+                    end: 48,
+                    value: AssociatedValue::Style(TextStyle::Strikethrough),
+                },
+            ],
+            ..test_message()
+        };
+        let rendered = display_message(
+            &names,
+            &msg,
+            PREFIX,
+            WIDTH,
+            HEIGHT,
+            ShowReceipt::Never,
+            None,
+            None,
+            false,
+            false,
+        );
+
+        let plain = Style::default();
+        let bold = plain.add_modifier(Modifier::BOLD);
+        let expected = ListItem::new(Text::from(vec![
+            Line::from(vec![
+                Span::styled("", Style::default().fg(Color::Yellow)),
+                Span::styled(
+                    display_time(msg.arrived_at),
+                    Style::default().fg(Color::Yellow),
+                ),
+                Span::styled("boxdot", Style::default().fg(Color::Green)),
+                Span::raw(": "),
+                Span::styled("Some ", plain),
+                Span::styled("bold ", bold),
+                Span::styled("text", bold.add_modifier(Modifier::ITALIC)),
+                Span::styled(" that is long enough", bold),
+            ]),
+            Line::from(vec![
+                Span::raw("                  to wrap, "),
+                Span::styled("then", plain.add_modifier(Modifier::CROSSED_OUT)),
+                Span::raw(" plain"),
+            ]),
+        ]));
+        assert_eq!(rendered, Some(expected));
+    }
+
+    #[test]
+    fn test_display_mention_in_styled_text() {
+        let user_id = Uuid::from_u128(1);
+        let names = NameResolver::single_user(user_id, "boxdot".to_string(), Color::Green);
+        let msg = Message {
+            from_id: user_id,
+            message: Some("Hi \u{FFFC} there".into()),
+            body_ranges: vec![
+                BodyRange {
+                    start: 0,
+                    end: 4,
+                    value: AssociatedValue::Style(TextStyle::Italic),
+                },
+                BodyRange {
+                    start: 3,
+                    end: 4,
+                    value: AssociatedValue::MentionUuid(user_id),
+                },
+            ],
+            ..test_message()
+        };
+        let rendered = display_message(
+            &names,
+            &msg,
+            PREFIX,
+            WIDTH,
+            HEIGHT,
+            ShowReceipt::Never,
+            None,
+            None,
+            false,
+            false,
+        );
+
+        let italic = Style::default().add_modifier(Modifier::ITALIC);
+        let expected = ListItem::new(Text::from(vec![Line::from(vec![
+            Span::styled("", Style::default().fg(Color::Yellow)),
+            Span::styled(
+                display_time(msg.arrived_at),
+                Style::default().fg(Color::Yellow),
+            ),
+            Span::styled("boxdot", Style::default().fg(Color::Green)),
+            Span::raw(": "),
+            Span::styled("Hi ", italic),
+            Span::styled(
+                "@boxdot",
+                italic.fg(Color::Green).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" there"),
+        ])]));
         assert_eq!(rendered, Some(expected));
     }
 
