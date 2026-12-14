@@ -5,6 +5,7 @@
 mod coords;
 mod draw;
 mod name_resolver;
+mod styled_text;
 
 pub use coords::coords_within_channels_view;
 pub use draw::draw;
